@@ -259,6 +259,7 @@ def set_smart_limits(ax, x_values, y_values, x_padding=0.12):
             min(1, upper)
         )
 
+
 def merge_results(utility_df, membership_df):
 
     combined_df = utility_df.merge(
@@ -292,14 +293,6 @@ def merge_results(utility_df, membership_df):
         combined_df["MSE"] /
         (UPPER_BOUND - LOWER_BOUND) ** 2
     ) * 100
-
-    # Utility Quality Score (UQS)
-
-    income_range = UPPER_BOUND - LOWER_BOUND
-
-    combined_df["Utility Quality Score"] = (
-        100 * np.exp(-combined_df["MAE"] / income_range)
-    )
 
     # --------------------------------------
     # Proposed Exponential Utility Quality Score
@@ -427,6 +420,7 @@ def annotate_points_without_overlap(
 
     return annotations
 
+
 def create_tradeoff_plot(combined_df):
 
     fig, ax = plt.subplots(figsize=(15, 9))
@@ -480,8 +474,6 @@ def create_tradeoff_plot(combined_df):
             zorder=4
         )
 
-        # Position epsilon labels
-
         annotate_points_without_overlap(
             ax,
             subset,
@@ -500,27 +492,18 @@ def create_tradeoff_plot(combined_df):
         label="Random Guessing (50%)"
     )
 
-    # Logarithmic MAE axis
+    # IMPORTANT:
+    # Set logarithmic scale BEFORE calculating smart limits.
+
     ax.set_xscale("log")
 
-    # X-axis limits for logarithmic scale
-    positive_mae = np.array(all_mae)
-    positive_mae = positive_mae[positive_mae > 0]
+    # Apply smart limits after logarithmic scaling
 
-    ax.set_xlim(
-        positive_mae.min() / 1.5,
-        positive_mae.max() * 1.5
-    )
-
-    # Dynamic Y-axis
-    y_min = min(all_accuracy)
-    y_max = max(all_accuracy)
-
-    y_range = max(y_max - y_min, 0.05)
-
-    ax.set_ylim(
-        max(0, min(0.5, y_min - 0.15 * y_range)),
-        min(1, y_max + 0.20 * y_range)
+    set_smart_limits(
+        ax,
+        all_mae,
+        all_accuracy,
+        x_padding=0.12
     )
 
     ax.set_title(
@@ -667,49 +650,8 @@ def create_mse_tradeoff_plot(combined_df):
 
 def create_epsilon_plots(combined_df):
 
-
-    # --------------------------------------
-    # Plot 1: Utility Accuracy against Epsilon
-    # --------------------------------------
-
-    plt.figure(figsize=(10, 7))
-
-    for n in DATASET_SIZES:
-
-        subset = combined_df[
-            combined_df["Dataset Size"] == n
-        ].sort_values("Epsilon")
-
-        plt.plot(
-            subset["Epsilon"],
-            subset["Utility Quality Score"],
-            marker="o",
-            markersize=8,
-            linewidth=2,
-            label=f"n={n}"
-        )
-
-    plt.title("Utility Quality Score vs Epsilon")
-
-    plt.xlabel("Privacy Parameter (Epsilon)")
-    plt.ylabel("Utility Quality Score (0–100 points)")
-
-    plt.xticks(EPSILON_VALUES)
-    plt.ylim(80, 101)
-
-    plt.legend()
-    plt.grid(True, alpha=0.3)
-    plt.tight_layout()
-
-    plt.savefig(
-        PLOTS_DIR / "utility_quality_score_vs_epsilon.png",
-        dpi=300
-    )
-
-    plt.close()
-
     # ======================================
-    # Plot 2: Attack Accuracy against Epsilon
+    # Plot Attack Accuracy against Epsilon
     # ======================================
 
     fig, ax = plt.subplots(figsize=(10, 6))
@@ -1045,6 +987,7 @@ def save_combined_results(combined_df):
 # ==========================================
 # 10. MAIN PROGRAM
 # ==========================================
+
 
 def main():
 
