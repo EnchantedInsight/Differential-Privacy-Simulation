@@ -817,18 +817,19 @@ def create_epsilon_plots(combined_df):
 
     plt.close(fig)
 
+
 # ==========================================
 # CREATE UTILITY QUALITY SCORE PLOT
 # ==========================================
 
 def create_utility_quality_plot(combined_df):
 
-    fig, ax = plt.subplots(figsize=(10, 7))
+    fig, ax = plt.subplots(figsize=(12, 8))
 
     colors = {
-        100: "tab:blue",
-        1000: "tab:orange",
-        10000: "tab:green"
+        100: "#2878B5",
+        1000: "#E68632",
+        10000: "#299D65"
     }
 
     markers = {
@@ -853,18 +854,33 @@ def create_utility_quality_plot(combined_df):
             subset["Epsilon"],
             scores,
             marker=markers[n],
-            markersize=8,
-            linewidth=2,
+            markersize=9,
+            linewidth=2.5,
             color=colors[n],
-            label=f"Dataset n={n}"
+            label=f"Dataset n={n}",
+            alpha=0.9,
+            zorder=3
         )
 
-    # Dynamic Y-axis limits
+        ax.scatter(
+            subset["Epsilon"],
+            scores,
+            color=colors[n],
+            marker=markers[n],
+            s=85,
+            edgecolors="black",
+            linewidths=0.7,
+            zorder=4
+        )
+
+    # --------------------------------------
+    # Y-axis scaling
+    # --------------------------------------
 
     y_min = min(all_scores)
     y_max = max(all_scores)
 
-    padding = max((y_max - y_min) * 0.15, 1)
+    padding = max((y_max - y_min) * 0.18, 2)
 
     ax.set_ylim(
         max(0, y_min - padding),
@@ -873,26 +889,114 @@ def create_utility_quality_plot(combined_df):
 
     ax.set_xticks(EPSILON_VALUES)
 
+    # --------------------------------------
+    # Titles and labels
+    # --------------------------------------
+
     ax.set_title(
-        "Proposed Utility Quality Score vs Epsilon",
-        fontsize=14,
-        fontweight="bold"
+        "Proposed Exponential Utility Quality Score",
+        fontsize=15,
+        fontweight="bold",
+        pad=20
     )
 
     ax.set_xlabel(
-        "Privacy Parameter (Epsilon)"
+        "Privacy Parameter (Epsilon)",
+        fontsize=12
     )
 
     ax.set_ylabel(
-        "Utility Quality Score (UQS) - Points"
+        "Utility Quality Score (UQS) - Points",
+        fontsize=12
     )
 
-    ax.legend()
+
+    # --------------------------------------
+    # Formula definition box
+    # --------------------------------------
+
+    from matplotlib.offsetbox import (
+        AnchoredOffsetbox,
+        VPacker,
+        TextArea
+    )
+
+    # Main formula (larger font)
+    formula1 = TextArea(
+        r"$UQS = 100 \cdot e^{-\ln(2)\cdot"
+        r"\frac{\max(0,r-r_0)}{r_{50}}}$",
+        textprops=dict(fontsize=16)
+    )
+
+    # Relative MAE formula (larger font)
+    formula2 = TextArea(
+        r"$r = \frac{MAE}{\bar{x}_{original}}$",
+        textprops=dict(fontsize=16)
+    )
+
+    # Parameters
+    parameters = TextArea(
+        r"$r_0 = 0.000001 \qquad r_{50} = 0.10$",
+        textprops=dict(fontsize=11)
+    )
+
+    # Explanation
+    explanation = TextArea(
+        "100 points: Relative MAE <= 0.0001 %\n"
+        "50 points: Approximately 10% relative MAE",
+        textprops=dict(fontsize=10)
+    )
+
+    # Combine all text elements
+    formula_box_content = VPacker(
+        children=[
+            formula1,
+            formula2,
+            parameters,
+            explanation
+        ],
+        align="right",
+        pad=5,
+        sep=8
+    )
+
+    # Create formula box
+    anchored_box = AnchoredOffsetbox(
+        loc="lower right",
+        child=formula_box_content,
+        pad=0.6,
+        borderpad=0.8,
+        frameon=True,
+        bbox_to_anchor=(0.98, 0.30),
+        bbox_transform=ax.transAxes
+    )
+
+    anchored_box.patch.set_facecolor("white")
+    anchored_box.patch.set_edgecolor("grey")
+    anchored_box.patch.set_alpha(0.96)
+    anchored_box.patch.set_linewidth(1)
+
+    ax.add_artist(anchored_box)
+
+    # --------------------------------------
+    # Legend and grid
+    # --------------------------------------
+
+    ax.legend(
+        fontsize=10,
+        loc="lower right",
+        bbox_to_anchor=(0.98, 0.03),
+        frameon=True,
+        framealpha=0.95
+    )
+
     ax.grid(
         True,
         linestyle="--",
-        alpha=0.3
+        alpha=0.25
     )
+
+    ax.set_axisbelow(True)
 
     fig.tight_layout()
 
