@@ -20,6 +20,12 @@ UPPER_BOUND = 6000
 # Tolerance for numerical comparisons
 TOLERANCE = 1e-10
 
+# ==========================================
+# UTILITY QUALITY SCORE PARAMETERS
+# ==========================================
+
+UQS_TOLERANCE = 0.000001  # 0.0001 % relative error
+UQS_HALF_POINT = 0.10     # 10 % relative error
 
 # ==========================================
 # 2. INPUT AND OUTPUT DIRECTORIES
@@ -286,6 +292,37 @@ def merge_results(utility_df, membership_df):
         combined_df["MSE"] /
         (UPPER_BOUND - LOWER_BOUND) ** 2
     ) * 100
+
+    # Utility Quality Score (UQS)
+
+    income_range = UPPER_BOUND - LOWER_BOUND
+
+    combined_df["Utility Quality Score"] = (
+        100 * np.exp(-combined_df["MAE"] / income_range)
+    )
+
+    # --------------------------------------
+    # Proposed Exponential Utility Quality Score
+    # --------------------------------------
+
+    # Relative MAE based on original mean income
+
+    combined_df["Relative MAE Income"] = (
+        combined_df["MAE"] /
+        combined_df["True Mean"]
+    )
+
+    # Calculate Utility Quality Score
+
+    combined_df["Utility Quality Score"] = (
+        100 * np.exp(
+            -np.log(2) *
+            np.maximum(
+                0,
+                combined_df["Relative MAE Income"] - UQS_TOLERANCE
+            ) / UQS_HALF_POINT
+        )
+    )
 
     print("\nUtility and membership results merged.")
 
@@ -635,7 +672,7 @@ def create_epsilon_plots(combined_df):
     # Plot 1: Utility Accuracy against Epsilon
     # --------------------------------------
 
-    plt.figure(figsize=(9, 6))
+    plt.figure(figsize=(10, 7))
 
     for n in DATASET_SIZES:
 
@@ -643,54 +680,29 @@ def create_epsilon_plots(combined_df):
             combined_df["Dataset Size"] == n
         ].sort_values("Epsilon")
 
-        # Calculate utility accuracy
-        utility_accuracy = (
-            100 - subset["Relative MAE (%)"]
-        )
-
         plt.plot(
             subset["Epsilon"],
-            utility_accuracy,
+            subset["Utility Quality Score"],
             marker="o",
-            markersize=7,
+            markersize=8,
             linewidth=2,
             label=f"n={n}"
         )
 
-    plt.title("Utility Accuracy vs Epsilon")
+    plt.title("Utility Quality Score vs Epsilon")
 
     plt.xlabel("Privacy Parameter (Epsilon)")
-    plt.ylabel("Normalized Utility Score (%)")
+    plt.ylabel("Utility Quality Score (0–100 points)")
 
     plt.xticks(EPSILON_VALUES)
-    all_utility = []
-
-    for n in DATASET_SIZES:
-
-        subset = combined_df[
-            combined_df["Dataset Size"] == n
-        ]
-
-        utility_accuracy = 100 - subset["Relative MAE (%)"]
-
-        all_utility.extend(utility_accuracy)
-
-    y_min = min(all_utility)
-    y_max = max(all_utility)
-
-    padding = max((y_max - y_min) * 0.15, 0.5)
-
-    plt.ylim(
-        max(0, y_min - padding),
-        min(100, y_max + padding)
-    )
+    plt.ylim(80, 101)
 
     plt.legend()
     plt.grid(True, alpha=0.3)
     plt.tight_layout()
 
     plt.savefig(
-        PLOTS_DIR / "utility_accuracy_vs_epsilon.png",
+        PLOTS_DIR / "utility_quality_score_vs_epsilon.png",
         dpi=300
     )
 
@@ -805,6 +817,92 @@ def create_epsilon_plots(combined_df):
 
     plt.close(fig)
 
+# ==========================================
+# CREATE UTILITY QUALITY SCORE PLOT
+# ==========================================
+
+def create_utility_quality_plot(combined_df):
+
+    fig, ax = plt.subplots(figsize=(10, 7))
+
+    colors = {
+        100: "tab:blue",
+        1000: "tab:orange",
+        10000: "tab:green"
+    }
+
+    markers = {
+        100: "o",
+        1000: "s",
+        10000: "^"
+    }
+
+    all_scores = []
+
+    for n in DATASET_SIZES:
+
+        subset = combined_df[
+            combined_df["Dataset Size"] == n
+        ].sort_values("Epsilon")
+
+        scores = subset["Utility Quality Score"].values
+
+        all_scores.extend(scores)
+
+        ax.plot(
+            subset["Epsilon"],
+            scores,
+            marker=markers[n],
+            markersize=8,
+            linewidth=2,
+            color=colors[n],
+            label=f"Dataset n={n}"
+        )
+
+    # Dynamic Y-axis limits
+
+    y_min = min(all_scores)
+    y_max = max(all_scores)
+
+    padding = max((y_max - y_min) * 0.15, 1)
+
+    ax.set_ylim(
+        max(0, y_min - padding),
+        min(100, y_max + padding)
+    )
+
+    ax.set_xticks(EPSILON_VALUES)
+
+    ax.set_title(
+        "Proposed Utility Quality Score vs Epsilon",
+        fontsize=14,
+        fontweight="bold"
+    )
+
+    ax.set_xlabel(
+        "Privacy Parameter (Epsilon)"
+    )
+
+    ax.set_ylabel(
+        "Utility Quality Score (UQS) - Points"
+    )
+
+    ax.legend()
+    ax.grid(
+        True,
+        linestyle="--",
+        alpha=0.3
+    )
+
+    fig.tight_layout()
+
+    fig.savefig(
+        PLOTS_DIR / "utility_quality_score_vs_epsilon.png",
+        dpi=300,
+        bbox_inches="tight"
+    )
+
+    plt.close(fig)
 
 # ==========================================
 # 9. CREATE COMBINED RESULTS TABLE
@@ -832,7 +930,9 @@ def save_combined_results(combined_df):
                 "MSE",
                 "Combined Attack Accuracy",
                 "Theoretical Privacy Bound",
-                "Attack Advantage"
+                "Attack Advantage",
+                "Relative MAE Income",
+                "Utility Quality Score"
             ]
         ].round(4).to_string(index=False)
     )
@@ -877,6 +977,8 @@ def main():
     create_mse_tradeoff_plot(combined_df)
 
     create_epsilon_plots(combined_df)
+
+    create_utility_quality_plot(combined_df)
 
     print("\n" + "=" * 65)
     print(" TRADE-OFF ANALYSIS COMPLETED")
