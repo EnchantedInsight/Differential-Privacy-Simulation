@@ -19,7 +19,7 @@ UPPER_BOUND = 6000
 DATASET_SIZES = [100, 1000, 10000]
 EPSILON_VALUES = [0.1, 0.5, 1, 2, 5]
 
-SIMULATIONS = 1000
+SIMULATIONS_PER_HYPOTHESIS = 1000
 
 RANDOM_SEED = 42
 
@@ -41,8 +41,11 @@ PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 
 def generate_income_data(n, rng):
     """
-    Generates synthetic income data and clips
-    all values to the predefined income range.
+    Generates synthetic income data using a normal
+    distribution followed by clipping.
+
+    This produces a clipped normal distribution,
+    not a mathematically truncated normal distribution.
     """
 
     incomes = rng.normal(
@@ -76,7 +79,7 @@ def calculate_sensitivity(n):
 
 
 # ==========================================
-# 5. LAPALCE MECHANISM
+# 5. LAPLACE MECHANISM
 # ==========================================
 
 def laplace_mechanism(true_mean, sensitivity, epsilon, rng):
@@ -100,106 +103,38 @@ def laplace_mechanism(true_mean, sensitivity, epsilon, rng):
 
 def calculate_privacy_bound(epsilon):
     """
-    Calculates the theoretical maximum
-    membership inference accuracy implied
-    by pure epsilon-Differential Privacy.
+    Calculates the theoretical maximum membership
+    inference accuracy implied by pure epsilon-DP.
+
+    Equal prior probabilities are assumed.
     """
 
-    return np.exp(epsilon) / (1 + np.exp(epsilon))
+    return 1 / (1 + np.exp(-epsilon))
 
 
 # ==========================================
-# 7. MEMBERSHIP INFERENCE ATTACK
+# 7. CLASSIFICATION DECISION
 # ==========================================
 
-def membership_inference_attack(
-    data_rng,
-    noise_rng,
-    n,
-    epsilon
-):
+def classify_output(observed_output, mean_h0, mean_h1):
     """
-    Simulates one Membership Inference Attack trial.
-
-    H0: Target individual is absent.
-    H1: Target individual is present.
-
-    The attacker knows the remaining dataset
-    and the possible income of the target individual.
+    Classifies an observed output using the optimal
+    midpoint threshold for two Laplace distributions
+    with identical noise scales.
     """
 
-    # Generate the remaining dataset
-    remaining_data = generate_income_data(n - 1, data_rng)
-
-    # Generate the target individual's income
-    target_income = generate_income_data(1, data_rng)[0]
-
-    # Dataset under H0: target is absent
-    mean_h0 = np.mean(remaining_data)
-
-    # Dataset under H1: target is present
-    dataset_h1 = np.append(remaining_data, target_income)
-
-    mean_h1 = np.mean(dataset_h1)
-
-    # Calculate sensitivity for the neighbouring pair
-    sensitivity = calculate_sensitivity(n)
-
-    # Calculate the same noise scale under both hypotheses
-    scale = sensitivity / epsilon
-
-    # Randomly select the true hypothesis
-    # Equal prior probabilities: 50% / 50%
-    true_hypothesis = data_rng.integers(0, 2)
-
-    if true_hypothesis == 0:
-
-        observed_output = laplace_mechanism(
-            mean_h0,
-            sensitivity,
-            epsilon,
-            noise_rng
-        )
-
-    else:
-
-        observed_output = laplace_mechanism(
-            mean_h1,
-            sensitivity,
-            epsilon,
-            noise_rng
-        )
-
-    # Calculate optimal decision threshold
     threshold = (mean_h0 + mean_h1) / 2
 
-    # Classification decision
     if mean_h1 > mean_h0:
-
         predicted_hypothesis = (
             1 if observed_output > threshold else 0
         )
-
     else:
-
         predicted_hypothesis = (
             1 if observed_output < threshold else 0
         )
 
-    # Check whether the attack was successful
-    correct = (
-        predicted_hypothesis == true_hypothesis
-    )
-
-    return {
-        "True Hypothesis": true_hypothesis,
-        "Predicted Hypothesis": predicted_hypothesis,
-        "Observed Output": observed_output,
-        "Mean H0": mean_h0,
-        "Mean H1": mean_h1,
-        "Threshold": threshold,
-        "Correct": int(correct)
-    }
+    return predicted_hypothesis, threshold
 
 
 # ==========================================
@@ -208,8 +143,7 @@ def membership_inference_attack(
 
 def wilson_confidence_interval(successes, trials):
     """
-    Calculates a 95% Wilson confidence interval
-    for the observed attack accuracy.
+    Calculates a 95% Wilson confidence interval.
     """
 
     z = 1.96
@@ -236,54 +170,222 @@ def wilson_confidence_interval(successes, trials):
 
 
 # ==========================================
-# 9. RUN ATTACK SIMULATIONS
+# 9. GENERATE ONE NEIGHBOURING DATASET PAIR
+# ==========================================
+
+def generate_neighbouring_datasets(n, data_rng):
+    """
+    Generates two neighbouring datasets.
+
+    H0: Target individual is absent.
+    H1: Target individual is present.
+
+    The attacker knows the remaining dataset
+    and the target individual's possible income.
+    """
+
+    remaining_data = generate_income_data(
+        n - 1,
+        data_rng
+    )
+
+    target_income = generate_income_data(
+        1,
+        data_rng
+    )[0]
+
+    mean_h0 = np.mean(remaining_data)
+
+    dataset_h1 = np.append(
+        remaining_data,
+        target_income
+    )
+
+    mean_h1 = np.mean(dataset_h1)
+
+    return mean_h0, mean_h1, target_income
+
+
+# ==========================================
+# 10. RUN ATTACK SIMULATIONS
 # ==========================================
 
 def run_attack_simulation(
     n,
     epsilon,
     data_rng,
-    noise_rng
+    noise_h0_rng,
+    noise_h1_rng
 ):
     """
-    Runs 1000 independent Membership Inference
-    Attack trials for one parameter combination.
+    Runs exactly 1000 simulations under H0
+    and another 1000 simulations under H1.
+
+    Each trial uses a newly generated neighbouring
+    dataset pair.
+
+    Both hypotheses use the same sensitivity
+    and Laplace noise scale.
     """
+
+    sensitivity = calculate_sensitivity(n)
+
+    noise_scale = sensitivity / epsilon
 
     attack_results = []
 
-    for _ in range(SIMULATIONS):
+    for simulation in range(SIMULATIONS_PER_HYPOTHESIS):
 
-        result = membership_inference_attack(
-            data_rng,
-            noise_rng,
-            n,
-            epsilon
+        # Generate neighbouring datasets
+        mean_h0, mean_h1, target_income = (
+            generate_neighbouring_datasets(
+                n,
+                data_rng
+            )
         )
 
-        attack_results.append(result)
+        # ======================================
+        # H0: Target individual is absent
+        # ======================================
+
+        observed_h0 = laplace_mechanism(
+            mean_h0,
+            sensitivity,
+            epsilon,
+            noise_h0_rng
+        )
+
+        predicted_h0, threshold = classify_output(
+            observed_h0,
+            mean_h0,
+            mean_h1
+        )
+
+        correct_h0 = int(predicted_h0 == 0)
+
+        attack_results.append({
+
+            "Hypothesis": "H0",
+            "True Hypothesis": 0,
+            "Predicted Hypothesis": predicted_h0,
+            "Observed Output": observed_h0,
+            "Mean H0": mean_h0,
+            "Mean H1": mean_h1,
+            "Target Income": target_income,
+            "Threshold": threshold,
+            "Correct": correct_h0,
+            "Simulation": simulation + 1
+
+        })
+
+        # ======================================
+        # H1: Target individual is present
+        # ======================================
+
+        observed_h1 = laplace_mechanism(
+            mean_h1,
+            sensitivity,
+            epsilon,
+            noise_h1_rng
+        )
+
+        predicted_h1, threshold = classify_output(
+            observed_h1,
+            mean_h0,
+            mean_h1
+        )
+
+        correct_h1 = int(predicted_h1 == 1)
+
+        attack_results.append({
+
+            "Hypothesis": "H1",
+            "True Hypothesis": 1,
+            "Predicted Hypothesis": predicted_h1,
+            "Observed Output": observed_h1,
+            "Mean H0": mean_h0,
+            "Mean H1": mean_h1,
+            "Target Income": target_income,
+            "Threshold": threshold,
+            "Correct": correct_h1,
+            "Simulation": simulation + 1
+
+        })
 
     attack_df = pd.DataFrame(attack_results)
 
-    # Calculate attack accuracy
-    successes = attack_df["Correct"].sum()
+    # ======================================
+    # EVALUATE H0 AND H1 SEPARATELY
+    # ======================================
 
-    accuracy = successes / SIMULATIONS
+    h0_results = attack_df[
+        attack_df["Hypothesis"] == "H0"
+    ]
 
-    # Calculate Wilson confidence interval
-    ci_lower, ci_upper = wilson_confidence_interval(
-        successes,
-        SIMULATIONS
+    h1_results = attack_df[
+        attack_df["Hypothesis"] == "H1"
+    ]
+
+    successes_h0 = int(h0_results["Correct"].sum())
+    successes_h1 = int(h1_results["Correct"].sum())
+
+    accuracy_h0 = (
+        successes_h0 / SIMULATIONS_PER_HYPOTHESIS
     )
 
-    # Calculate theoretical privacy bound
-    theoretical_bound = calculate_privacy_bound(epsilon)
+    accuracy_h1 = (
+        successes_h1 / SIMULATIONS_PER_HYPOTHESIS
+    )
 
-    # Calculate sensitivity and noise scale
-    sensitivity = calculate_sensitivity(n)
-    noise_scale = sensitivity / epsilon
+    # ======================================
+    # COMBINED EQUALLY WEIGHTED ACCURACY
+    # ======================================
 
-    # Aggregate results
+    total_successes = successes_h0 + successes_h1
+
+    total_simulations = (
+        2 * SIMULATIONS_PER_HYPOTHESIS
+    )
+
+    combined_accuracy = (
+        total_successes / total_simulations
+    )
+
+    # ======================================
+    # CONFIDENCE INTERVALS
+    # ======================================
+
+    ci_h0_lower, ci_h0_upper = (
+        wilson_confidence_interval(
+            successes_h0,
+            SIMULATIONS_PER_HYPOTHESIS
+        )
+    )
+
+    ci_h1_lower, ci_h1_upper = (
+        wilson_confidence_interval(
+            successes_h1,
+            SIMULATIONS_PER_HYPOTHESIS
+        )
+    )
+
+    ci_lower, ci_upper = wilson_confidence_interval(
+        total_successes,
+        total_simulations
+    )
+
+    # ======================================
+    # THEORETICAL PRIVACY BOUND
+    # ======================================
+
+    theoretical_bound = calculate_privacy_bound(
+        epsilon
+    )
+
+    # ======================================
+    # SUMMARY
+    # ======================================
+
     summary_result = {
 
         "Dataset Size": n,
@@ -292,21 +394,35 @@ def run_attack_simulation(
         "Sensitivity": sensitivity,
         "Noise Scale": noise_scale,
 
-        "Attack Accuracy": accuracy,
+        "H0 Accuracy": accuracy_h0,
+        "H1 Accuracy": accuracy_h1,
+
+        "Combined Attack Accuracy": combined_accuracy,
+
         "Theoretical Privacy Bound": theoretical_bound,
+
+        "H0 CI Lower": ci_h0_lower,
+        "H0 CI Upper": ci_h0_upper,
+
+        "H1 CI Lower": ci_h1_lower,
+        "H1 CI Upper": ci_h1_upper,
 
         "Accuracy CI Lower": ci_lower,
         "Accuracy CI Upper": ci_upper,
 
-        "Successful Attacks": successes,
-        "Total Simulations": SIMULATIONS
+        "Successful Attacks H0": successes_h0,
+        "Successful Attacks H1": successes_h1,
+
+        "Total Successful Attacks": total_successes,
+        "Total Simulations": total_simulations
+
     }
 
     return summary_result, attack_df
 
 
 # ==========================================
-# 10. CREATE PLOTS
+# 11. CREATE PLOTS
 # ==========================================
 
 def create_attack_plots(results_df):
@@ -325,7 +441,7 @@ def create_attack_plots(results_df):
 
         plt.plot(
             subset["Epsilon"],
-            subset["Attack Accuracy"],
+            subset["Combined Attack Accuracy"],
             marker="o",
             label=f"Empirical n={n}"
         )
@@ -362,7 +478,7 @@ def create_attack_plots(results_df):
 
     plt.title("Membership Inference Attack Accuracy")
     plt.xlabel("Privacy Parameter (Epsilon)")
-    plt.ylabel("Attack Accuracy")
+    plt.ylabel("Combined Attack Accuracy")
 
     plt.xticks(EPSILON_VALUES)
     plt.ylim(0.45, 1.0)
@@ -378,24 +494,89 @@ def create_attack_plots(results_df):
 
     plt.close()
 
+    # ======================================
+    # ADDITIONAL PLOT: H0 AND H1 ACCURACY
+    # ======================================
+
+    for n in DATASET_SIZES:
+
+        subset = results_df[
+            results_df["Dataset Size"] == n
+        ].sort_values("Epsilon")
+
+        plt.figure(figsize=(9, 6))
+
+        plt.plot(
+            subset["Epsilon"],
+            subset["H0 Accuracy"],
+            marker="o",
+            label="H0 Accuracy"
+        )
+
+        plt.plot(
+            subset["Epsilon"],
+            subset["H1 Accuracy"],
+            marker="s",
+            label="H1 Accuracy"
+        )
+
+        plt.axhline(
+            y=0.5,
+            color="grey",
+            linestyle=":",
+            label="Random Guessing (50%)"
+        )
+
+        plt.title(
+            f"Membership Inference by Hypothesis (n={n})"
+        )
+
+        plt.xlabel("Privacy Parameter (Epsilon)")
+        plt.ylabel("Classification Accuracy")
+
+        plt.xticks(EPSILON_VALUES)
+        plt.ylim(0.45, 1.0)
+
+        plt.legend()
+        plt.grid(True, alpha=0.3)
+        plt.tight_layout()
+
+        plt.savefig(
+            PLOTS_DIR / f"hypothesis_accuracy_n_{n}.png",
+            dpi=300
+        )
+
+        plt.close()
+
 
 # ==========================================
-# 11. MAIN PROGRAM
+# 12. MAIN PROGRAM
 # ==========================================
 
 def main():
 
-    print("=" * 60)
+    print("=" * 65)
     print(" DIFFERENTIAL PRIVACY - MEMBERSHIP INFERENCE")
-    print("=" * 60)
+    print("=" * 65)
 
     # Separate random number generators
     seed_sequence = np.random.SeedSequence(RANDOM_SEED)
 
-    data_seed, noise_seed = seed_sequence.spawn(2)
+    (
+        data_seed,
+        noise_h0_seed,
+        noise_h1_seed
+    ) = seed_sequence.spawn(3)
 
     data_rng = np.random.default_rng(data_seed)
-    noise_rng = np.random.default_rng(noise_seed)
+
+    noise_h0_rng = np.random.default_rng(
+        noise_h0_seed
+    )
+
+    noise_h1_rng = np.random.default_rng(
+        noise_h1_seed
+    )
 
     summary_results = []
     all_attack_results = []
@@ -407,13 +588,14 @@ def main():
 
         for epsilon in EPSILON_VALUES:
 
-            print(f"Running epsilon = {epsilon} ...")
+            print(f"\nRunning epsilon = {epsilon}")
 
             summary, details = run_attack_simulation(
                 n,
                 epsilon,
                 data_rng,
-                noise_rng
+                noise_h0_rng,
+                noise_h1_rng
             )
 
             summary_results.append(summary)
@@ -423,7 +605,30 @@ def main():
 
             all_attack_results.append(details)
 
-    # Convert results into DataFrames
+            print(
+                f"H0 Accuracy: "
+                f"{summary['H0 Accuracy']:.4f}"
+            )
+
+            print(
+                f"H1 Accuracy: "
+                f"{summary['H1 Accuracy']:.4f}"
+            )
+
+            print(
+                f"Combined Accuracy: "
+                f"{summary['Combined Attack Accuracy']:.4f}"
+            )
+
+            print(
+                f"Theoretical Bound: "
+                f"{summary['Theoretical Privacy Bound']:.4f}"
+            )
+
+    # ======================================
+    # CONVERT RESULTS INTO DATAFRAMES
+    # ======================================
+
     summary_df = pd.DataFrame(summary_results)
 
     details_df = pd.concat(
@@ -431,30 +636,48 @@ def main():
         ignore_index=True
     )
 
-    # Display summary
+    # ======================================
+    # DISPLAY SUMMARY
+    # ======================================
+
     print("\nMEMBERSHIP INFERENCE RESULTS")
-    print("=" * 60)
+    print("=" * 65)
 
-    print(summary_df.round(4).to_string(index=False))
+    print(
+        summary_df.round(4).to_string(index=False)
+    )
 
-    # Save summary results
+    # ======================================
+    # SAVE RESULTS
+    # ======================================
+
     summary_df.to_csv(
         RESULTS_DIR / "membership_summary.csv",
         index=False
     )
 
-    # Save individual attack results
     details_df.to_csv(
         RESULTS_DIR / "membership_results.csv",
         index=False
     )
 
-    # Generate plots
+    # ======================================
+    # GENERATE PLOTS
+    # ======================================
+
     create_attack_plots(summary_df)
 
     print("\nSimulation completed successfully.")
+
     print(f"Results saved to: {RESULTS_DIR}")
     print(f"Plots saved to: {PLOTS_DIR}")
+
+    print("\nTotal parameter combinations:", len(summary_df))
+
+    print(
+        "Total attack trials:",
+        len(details_df)
+    )
 
 
 if __name__ == "__main__":
