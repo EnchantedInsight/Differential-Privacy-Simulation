@@ -21,10 +21,10 @@ The experiments use a synthetically generated income dataset with the following 
 Parameter	Value
 Data type	Synthetic income data
 Distribution	Clipped normal distribution
-Mean income	€3,500
+Mean income	€3.500
 Standard deviation	€900
-Income range	€1,000–€6,000
-Dataset sizes	100, 1,000, 10,000
+Income range	€1.000–€6.000
+Dataset sizes	100, 1.000, 10.000
 Privacy parameters (ε)	0.1, 0.5, 1, 2, 5
 Privacy mechanism	Laplace Mechanism
 Adjacency definition	Add/Remove
@@ -41,7 +41,7 @@ Generates synthetic income datasets.
 Calculates the original arithmetic mean.
 Determines the global sensitivity of the mean.
 Applies Laplace noise according to the selected ε value.
-Performs 1,000 independent simulations per parameter combination.
+Performs 1.000 independent simulations per parameter combination.
 Compares empirical results with theoretical Laplace distribution properties.
 
 Evaluation metrics:
@@ -63,7 +63,7 @@ The implementation:
 Constructs neighbouring datasets representing membership and non-membership.
 Applies the Laplace Mechanism under both hypotheses.
 Uses the optimal midpoint decision threshold.
-Performs 1,000 simulation trials per parameter combination.
+Performs 1.000 simulation trials per parameter combination.
 Compares empirical attack accuracy with random guessing and the theoretical Differential Privacy bound.
 
 Evaluation metrics:
