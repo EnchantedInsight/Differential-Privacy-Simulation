@@ -212,6 +212,47 @@ def validate_results(utility_df, membership_df):
 # 5. MERGE UTILITY AND MEMBERSHIP RESULTS
 # ==========================================
 
+def set_smart_limits(ax, x_values, y_values, x_padding=0.12):
+
+    x_values = np.asarray(x_values, dtype=float)
+    y_values = np.asarray(y_values, dtype=float)
+
+    x_values = x_values[np.isfinite(x_values)]
+    y_values = y_values[np.isfinite(y_values)]
+
+    if len(x_values) > 0:
+
+        x_min = np.min(x_values)
+        x_max = np.max(x_values)
+
+        x_range = x_max - x_min
+
+        if x_range == 0:
+            x_range = max(abs(x_min), 1.0)
+
+        ax.set_xlim(
+            x_min - x_range * x_padding,
+            x_max + x_range * x_padding
+        )
+
+    if len(y_values) > 0:
+
+        y_min = np.min(y_values)
+        y_max = np.max(y_values)
+
+        y_range = y_max - y_min
+
+        if y_range == 0:
+            y_range = 0.1
+
+        lower = min(0.5, y_min - y_range * 0.15)
+        upper = y_max + y_range * 0.20
+
+        ax.set_ylim(
+            max(0, lower),
+            min(1, upper)
+        )
+
 def merge_results(utility_df, membership_df):
 
     combined_df = utility_df.merge(
@@ -250,14 +291,108 @@ def merge_results(utility_df, membership_df):
 
     return combined_df
 
+def annotate_epsilon_points(ax, subset, x_column, y_column):
+
+    offsets = [
+        (0, 12),
+        (0, -18),
+        (12, 8),
+        (-12, 8),
+        (12, -16),
+        (-12, -16),
+        (0, 22),
+        (0, -28),
+    ]
+
+    for i, (_, row) in enumerate(subset.iterrows()):
+
+        offset = offsets[i % len(offsets)]
+
+        ax.annotate(
+            f"ε={row['Epsilon']}",
+            xy=(
+                row[x_column],
+                row[y_column]
+            ),
+            xytext=offset,
+            textcoords="offset points",
+            fontsize=8,
+            ha="center",
+            va="center",
+            bbox=dict(
+                boxstyle="round,pad=0.2",
+                fc="white",
+                ec="none",
+                alpha=0.75
+            ),
+            arrowprops=dict(
+                arrowstyle="-",
+                color="grey",
+                alpha=0.5,
+                linewidth=0.7
+            )
+        )
 
 # ==========================================
 # 6. CREATE PRIVACY-UTILITY TRADE-OFF PLOT
 # ==========================================
 
+def annotate_points_without_overlap(
+    ax,
+    subset,
+    x_column,
+    y_column,
+    dataset_index
+):
+
+    offsets = {
+        0: [18, -22, 32, -36, 46],
+        1: [-18, 22, -32, 36, -46],
+        2: [30, -30, 45, -45, 60]
+    }
+
+    annotations = []
+
+    for i, (_, row) in enumerate(subset.iterrows()):
+
+        x = row[x_column]
+        y = row[y_column]
+
+        vertical_offset = offsets[dataset_index][i]
+
+        annotation = ax.annotate(
+            f"ε={row['Epsilon']}",
+            xy=(x, y),
+            xytext=(35, vertical_offset),
+            textcoords="offset points",
+
+            fontsize=8,
+            rotation=0,
+            ha="left",
+            va="center",
+
+            bbox=dict(
+                boxstyle="round,pad=0.3",
+                facecolor="white",
+                edgecolor="grey",
+                alpha=0.95
+            ),
+
+            arrowprops=dict(
+                arrowstyle="-",
+                color="grey",
+                alpha=0.6,
+                linewidth=0.7
+            )
+        )
+
+        annotations.append(annotation)
+
+    return annotations
+
 def create_tradeoff_plot(combined_df):
 
-    plt.figure(figsize=(10, 7))
+    fig, ax = plt.subplots(figsize=(15, 9))
 
     colors = {
         100: "tab:blue",
@@ -265,74 +400,131 @@ def create_tradeoff_plot(combined_df):
         10000: "tab:green"
     }
 
+    markers = {
+        100: "o",
+        1000: "s",
+        10000: "^"
+    }
+
+    all_mae = []
+    all_accuracy = []
+
     for n in DATASET_SIZES:
 
         subset = combined_df[
             combined_df["Dataset Size"] == n
         ].sort_values("Epsilon")
 
-        plt.plot(
-            subset["MAE"],
-            subset["Combined Attack Accuracy"],
-            marker="o",
-            markersize=7,
-            linewidth=1.8,
+        x = subset["MAE"].values
+        y = subset["Combined Attack Accuracy"].values
+
+        all_mae.extend(x)
+        all_accuracy.extend(y)
+
+        ax.plot(
+            x,
+            y,
+            marker=markers[n],
+            markersize=9,
+            linewidth=2,
             color=colors[n],
-            label=f"Dataset n={n}"
+            label=f"Dataset n={n}",
+            alpha=0.85
         )
 
-        # Label individual epsilon values
+        ax.scatter(
+            x,
+            y,
+            color=colors[n],
+            marker=markers[n],
+            s=75,
+            edgecolors="black",
+            linewidths=0.6,
+            zorder=4
+        )
 
-        for _, row in subset.iterrows():
+        # Position epsilon labels
 
-            plt.annotate(
-                f"ε={row['Epsilon']}",
-                (
-                    row["MAE"],
-                    row["Combined Attack Accuracy"]
-                ),
-                xytext=(5, 6),
-                textcoords="offset points",
-                fontsize=8
-            )
+        annotate_points_without_overlap(
+            ax,
+            subset,
+            "MAE",
+            "Combined Attack Accuracy",
+            DATASET_SIZES.index(n)
+        )
 
     # Random guessing reference
 
-    plt.axhline(
+    ax.axhline(
         y=0.5,
         color="grey",
         linestyle=":",
-        linewidth=1.5,
+        linewidth=1.8,
         label="Random Guessing (50%)"
     )
 
-    plt.title(
-        "Privacy-Utility Trade-off: "
-        "MAE vs Membership Inference Accuracy"
+    # Logarithmic MAE axis
+    ax.set_xscale("log")
+
+    # X-axis limits for logarithmic scale
+    positive_mae = np.array(all_mae)
+    positive_mae = positive_mae[positive_mae > 0]
+
+    ax.set_xlim(
+        positive_mae.min() / 1.5,
+        positive_mae.max() * 1.5
     )
 
-    plt.xlabel(
-        "Mean Absolute Error (MAE) - Lower is Better"
+    # Dynamic Y-axis
+    y_min = min(all_accuracy)
+    y_max = max(all_accuracy)
+
+    y_range = max(y_max - y_min, 0.05)
+
+    ax.set_ylim(
+        max(0, min(0.5, y_min - 0.15 * y_range)),
+        min(1, y_max + 0.20 * y_range)
     )
 
-    plt.ylabel(
-        "Membership Inference Attack Accuracy"
+    ax.set_title(
+        "Privacy-Utility Trade-off:\n"
+        "MAE vs Membership Inference Accuracy",
+        fontsize=15,
+        fontweight="bold",
+        pad=18
     )
 
-    plt.ylim(0.45, 1.0)
+    ax.set_xlabel(
+        "Mean Absolute Error (MAE) - Lower is Better",
+        fontsize=12
+    )
 
-    plt.legend()
-    plt.grid(True, alpha=0.3)
+    ax.set_ylabel(
+        "Membership Inference Attack Accuracy",
+        fontsize=12
+    )
 
-    plt.tight_layout()
+    ax.legend(
+        fontsize=10,
+        loc="best"
+    )
 
-    plt.savefig(
+    ax.grid(
+        True,
+        which="both",
+        linestyle="--",
+        alpha=0.25
+    )
+
+    fig.tight_layout()
+
+    fig.savefig(
         PLOTS_DIR / "privacy_utility_tradeoff_mae.png",
-        dpi=300
+        dpi=300,
+        bbox_inches="tight"
     )
 
-    plt.close()
-
+    plt.close(fig)
 
 # ==========================================
 # 7. CREATE MSE TRADE-OFF PLOT
@@ -340,7 +532,7 @@ def create_tradeoff_plot(combined_df):
 
 def create_mse_tradeoff_plot(combined_df):
 
-    plt.figure(figsize=(10, 7))
+    fig, ax = plt.subplots(figsize=(11, 7))
 
     colors = {
         100: "tab:blue",
@@ -348,68 +540,89 @@ def create_mse_tradeoff_plot(combined_df):
         10000: "tab:green"
     }
 
+    all_accuracy = []
+
     for n in DATASET_SIZES:
 
         subset = combined_df[
             combined_df["Dataset Size"] == n
         ].sort_values("Epsilon")
 
-        plt.plot(
+        # Logarithmic scale requires positive values
+
+        subset = subset[subset["MSE"] > 0]
+
+        all_accuracy.extend(
+            subset["Combined Attack Accuracy"].values
+        )
+
+        ax.plot(
             subset["MSE"],
             subset["Combined Attack Accuracy"],
             marker="o",
-            markersize=7,
+            markersize=8,
+            linewidth=2,
             color=colors[n],
             label=f"Dataset n={n}"
         )
 
-        for _, row in subset.iterrows():
+        annotate_epsilon_points(
+            ax,
+            subset,
+            "MSE",
+            "Combined Attack Accuracy"
+        )
 
-            plt.annotate(
-                f"ε={row['Epsilon']}",
-                (
-                    row["MSE"],
-                    row["Combined Attack Accuracy"]
-                ),
-                xytext=(5, 6),
-                textcoords="offset points",
-                fontsize=8
-            )
+    ax.set_xscale("log")
 
-    plt.axhline(
+    ax.axhline(
         y=0.5,
         color="grey",
         linestyle=":",
+        linewidth=1.5,
         label="Random Guessing (50%)"
     )
 
-    plt.title(
-        "Privacy-Utility Trade-off: "
-        "MSE vs Membership Inference Accuracy"
+    # Automatic Y-axis scaling
+
+    y_min = min(all_accuracy)
+    y_max = max(all_accuracy)
+
+    y_range = max(y_max - y_min, 0.05)
+
+    ax.set_ylim(
+        max(0, min(0.5, y_min - 0.15 * y_range)),
+        min(1, y_max + 0.20 * y_range)
     )
 
-    plt.xlabel(
-        "Mean Squared Error (MSE) - Lower is Better"
+    ax.set_title(
+        "Privacy-Utility Trade-off:\nMSE vs Membership Inference Accuracy",
+        fontsize=14,
+        fontweight="bold"
     )
 
-    plt.ylabel(
-        "Membership Inference Attack Accuracy"
+    ax.set_xlabel(
+        "Mean Squared Error (MSE) - Logarithmic Scale",
+        fontsize=11
     )
 
-    plt.ylim(0.45, 1.0)
+    ax.set_ylabel(
+        "Membership Inference Attack Accuracy",
+        fontsize=11
+    )
 
-    plt.legend()
-    plt.grid(True, alpha=0.3)
+    ax.legend(fontsize=9)
+    ax.grid(True, which="both", alpha=0.25)
 
-    plt.tight_layout()
+    fig.tight_layout()
 
-    plt.savefig(
+    fig.savefig(
         PLOTS_DIR / "privacy_utility_tradeoff_mse.png",
-        dpi=300
+        dpi=300,
+        bbox_inches="tight"
     )
 
-    plt.close()
-
+    plt.close(fig)
 
 # ==========================================
 # 8. CREATE EPSILON COMPARISON PLOTS
@@ -417,8 +630,9 @@ def create_mse_tradeoff_plot(combined_df):
 
 def create_epsilon_plots(combined_df):
 
+
     # --------------------------------------
-    # Plot 1: MAE against Epsilon
+    # Plot 1: Utility Accuracy against Epsilon
     # --------------------------------------
 
     plt.figure(figsize=(9, 6))
@@ -429,36 +643,64 @@ def create_epsilon_plots(combined_df):
             combined_df["Dataset Size"] == n
         ].sort_values("Epsilon")
 
+        # Calculate utility accuracy
+        utility_accuracy = (
+            100 - subset["Relative MAE (%)"]
+        )
+
         plt.plot(
             subset["Epsilon"],
-            subset["MAE"],
+            utility_accuracy,
             marker="o",
+            markersize=7,
+            linewidth=2,
             label=f"n={n}"
         )
 
-    plt.title("Utility: MAE vs Epsilon")
+    plt.title("Utility Accuracy vs Epsilon")
 
     plt.xlabel("Privacy Parameter (Epsilon)")
-    plt.ylabel("Mean Absolute Error (MAE)")
+    plt.ylabel("Normalized Utility Score (%)")
 
     plt.xticks(EPSILON_VALUES)
+    all_utility = []
+
+    for n in DATASET_SIZES:
+
+        subset = combined_df[
+            combined_df["Dataset Size"] == n
+        ]
+
+        utility_accuracy = 100 - subset["Relative MAE (%)"]
+
+        all_utility.extend(utility_accuracy)
+
+    y_min = min(all_utility)
+    y_max = max(all_utility)
+
+    padding = max((y_max - y_min) * 0.15, 0.5)
+
+    plt.ylim(
+        max(0, y_min - padding),
+        min(100, y_max + padding)
+    )
 
     plt.legend()
     plt.grid(True, alpha=0.3)
     plt.tight_layout()
 
     plt.savefig(
-        PLOTS_DIR / "mae_vs_epsilon.png",
+        PLOTS_DIR / "utility_accuracy_vs_epsilon.png",
         dpi=300
     )
 
     plt.close()
 
-    # --------------------------------------
+    # ======================================
     # Plot 2: Attack Accuracy against Epsilon
-    # --------------------------------------
+    # ======================================
 
-    plt.figure(figsize=(9, 6))
+    fig, ax = plt.subplots(figsize=(10, 6))
 
     for n in DATASET_SIZES:
 
@@ -466,18 +708,20 @@ def create_epsilon_plots(combined_df):
             combined_df["Dataset Size"] == n
         ].sort_values("Epsilon")
 
-        plt.plot(
+        ax.plot(
             subset["Epsilon"],
             subset["Combined Attack Accuracy"],
             marker="o",
+            markersize=8,
+            linewidth=2,
             label=f"Empirical n={n}"
         )
 
-        plt.fill_between(
+        ax.fill_between(
             subset["Epsilon"],
             subset["Accuracy CI Lower"],
             subset["Accuracy CI Upper"],
-            alpha=0.12
+            alpha=0.15
         )
 
     # Theoretical privacy bound
@@ -487,40 +731,79 @@ def create_epsilon_plots(combined_df):
         for epsilon in EPSILON_VALUES
     ]
 
-    plt.plot(
+    ax.plot(
         EPSILON_VALUES,
         theoretical_values,
         linestyle="--",
         color="black",
         marker="x",
+        markersize=8,
+        linewidth=2,
         label="Theoretical Privacy Bound"
     )
 
-    plt.axhline(
+    ax.axhline(
         y=0.5,
         color="grey",
         linestyle=":",
+        linewidth=1.5,
         label="Random Guessing (50%)"
     )
 
-    plt.title("Membership Inference Accuracy vs Epsilon")
+    ax.set_xscale("log")
 
-    plt.xlabel("Privacy Parameter (Epsilon)")
-    plt.ylabel("Attack Accuracy")
-
-    plt.xticks(EPSILON_VALUES)
-    plt.ylim(0.45, 1.0)
-
-    plt.legend()
-    plt.grid(True, alpha=0.3)
-    plt.tight_layout()
-
-    plt.savefig(
-        PLOTS_DIR / "attack_accuracy_vs_epsilon.png",
-        dpi=300
+    ax.set_xticks(EPSILON_VALUES)
+    ax.set_xticklabels(
+        [str(e) for e in EPSILON_VALUES]
     )
 
-    plt.close()
+    # Dynamic Y-axis with random guessing reference
+
+    all_values = np.concatenate([
+        combined_df["Combined Attack Accuracy"].values,
+        combined_df["Accuracy CI Lower"].values,
+        combined_df["Accuracy CI Upper"].values,
+        np.array(theoretical_values)
+    ])
+
+    y_min = np.min(all_values)
+    y_max = np.max(all_values)
+
+    y_range = max(y_max - y_min, 0.05)
+
+    ax.set_ylim(
+        max(0, min(0.5, y_min - 0.15 * y_range)),
+        min(1, y_max + 0.20 * y_range)
+    )
+
+    ax.set_title(
+        "Membership Inference Accuracy vs Epsilon",
+        fontsize=14,
+        fontweight="bold"
+    )
+
+    ax.set_xlabel(
+        "Privacy Parameter (Epsilon)",
+        fontsize=11
+    )
+
+    ax.set_ylabel(
+        "Attack Accuracy",
+        fontsize=11
+    )
+
+    ax.legend(fontsize=9)
+    ax.grid(True, which="both", alpha=0.25)
+
+    fig.tight_layout()
+
+    fig.savefig(
+        PLOTS_DIR / "attack_accuracy_vs_epsilon.png",
+        dpi=300,
+        bbox_inches="tight"
+    )
+
+    plt.close(fig)
 
 
 # ==========================================
